@@ -1,0 +1,6 @@
+FROM python:3.12-slim
+WORKDIR /suite
+COPY requirements*.txt ./
+RUN pip install --no-cache-dir -r requirements-dev.txt
+COPY *.py *.sql *.html *.css *.js *.json ./
+CMD ["sh", "-ec", "coverage run --source=application,database,domain,jobs -m pytest -q && coverage report -m"]

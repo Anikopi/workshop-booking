@@ -1,0 +1,56 @@
+x-app: &app
+  build: .
+  environment:
+    DATABASE_URL: postgresql+psycopg2://studio:studio@db:5432/studio
+    REDIS_URL: redis://redis:6379/0
+    CORS_ORIGINS: https://localhost:8443
+  depends_on:
+    db: {condition: service_healthy}
+    redis: {condition: service_healthy}
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment: {POSTGRES_USER: studio, POSTGRES_PASSWORD: studio, POSTGRES_DB: studio}
+    volumes: [database:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U studio -d studio"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+  api: *app
+  worker:
+    <<: *app
+    command: ["python", "jobs.py"]
+  cert:
+    image: alpine/openssl:latest
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        if [ ! -s /certs/local.key ] || ! openssl x509 -checkend 3600 -noout -in /certs/local.crt; then
+          openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=localhost -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' -keyout /certs/local.key -out /certs/local.crt
+        fi
+    volumes: [certificates:/certs]
+  edge:
+    image: nginx:stable-alpine
+    ports: ["127.0.0.1:8080:80", "127.0.0.1:8443:443"]
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./index.html:/site/index.html:ro
+      - ./studio.css:/site/assets/studio.css:ro
+      - ./studio.js:/site/assets/studio.js:ro
+      - ./openapi.json:/site/assets/openapi.json:ro
+      - certificates:/certs:ro
+    depends_on:
+      cert: {condition: service_completed_successfully}
+      api: {condition: service_started}
+volumes:
+  database:
+  certificates:

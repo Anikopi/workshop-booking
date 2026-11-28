@@ -1,0 +1,25 @@
+services:
+  dbtest:
+    image: postgres:16-alpine
+    environment: {POSTGRES_USER: tester, POSTGRES_PASSWORD: tester, POSTGRES_DB: test_studio}
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tester -d test_studio"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+  redistest:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+  tests:
+    build: {context: ., dockerfile: Dockerfile.test}
+    environment:
+      TEST_DATABASE_URL: postgresql+psycopg2://tester:tester@dbtest:5432/test_studio
+      TEST_REDIS_URL: redis://redistest:6379/0
+    depends_on:
+      dbtest: {condition: service_healthy}
+      redistest: {condition: service_healthy}
