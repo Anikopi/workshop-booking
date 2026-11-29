@@ -43,7 +43,9 @@ class Workshop(BaseModel):
     @field_validator("starts_at", mode="before")
     @classmethod
     def require_iso(cls, value):
-        if not isinstance(value, (str, datetime)):
+        if isinstance(value, datetime):
+            return value
+        if not isinstance(value, str) or len(value) < 11 or value[10] not in "Tt":
             raise ValueError("Ожидается дата со временем и часовым поясом")
         return value
 
@@ -109,10 +111,12 @@ class Studio:
         with self.db.transaction(write=True) as c:
             execute(c, "DELETE FROM sessions WHERE digest=:t", t=token_hash(token))
 
-    def catalog(self, page=1, size=20):
+    def catalog(self, page=1, size=20, *, lookahead=False):
         with self.db.transaction() as c:
             revision = execute(c, "SELECT revision FROM catalog_version WHERE id=1").scalar_one()
             key = f"studio:catalog:{revision}:{page}:{size}"
+            if lookahead:
+                key += ":next"
             if self.cache is not None:
                 try:
                     value = self.cache.get(key)
@@ -120,10 +124,10 @@ class Studio:
                         return json.loads(value)
                 except (RedisError, ValueError):
                     log.warning("cache read failed", exc_info=True)
-            result = [public_workshop(row) for row in self.repo.list(c, (page-1)*size, size)]
+            result = [public_workshop(row) for row in self.repo.list(c, (page-1)*size, size + int(lookahead))]
         if self.cache is not None:
             try:
-                self.cache.setex(key, 60, json.dumps(result))
+                self.cache.set(key, json.dumps(result), ex=60)
             except RedisError:
                 log.warning("cache write failed", exc_info=True)
         return result
@@ -189,7 +193,6 @@ class Studio:
 
     def cancel(self, uid, wid):
         with self.db.transaction(write=True) as c:
-            # Берём блокировки в том же порядке, что и при бронировании.
             lock = "" if self.db.sqlite else " FOR UPDATE"
             execute(c, "SELECT id FROM workshops WHERE id=:id" + lock, id=wid).first()
             if not execute(c, "DELETE FROM bookings WHERE member_id=:u AND workshop_id=:w", u=uid,w=wid).rowcount:

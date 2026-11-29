@@ -1,6 +1,4 @@
-"""План запроса на воспроизводимом наборе из 5000 занятий."""
 import sqlite3
-from pathlib import Path
 
 from database import ROOT
 

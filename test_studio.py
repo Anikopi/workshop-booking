@@ -43,7 +43,6 @@ def db(tmp_path):
 @pytest.fixture
 def queue():
     url = os.getenv("TEST_REDIS_URL")
-    # В Compose каждый запуск тестового проекта получает собственный Redis.
     if url:
         return Redis.from_url(url, decode_responses=True)
     return FakeRedis(decode_responses=True)
@@ -95,7 +94,7 @@ def test_cache_rebuild_and_fallback(db, client):
     assert service.catalog()[0]["free"] == 1
     assert len(list(q.scan_iter("studio:catalog:*"))) == 2
     cache = Mock()
-    cache.get.side_effect = cache.setex.side_effect = ConnectionError()
+    cache.get.side_effect = cache.set.side_effect = ConnectionError()
     assert Studio(db, cache).catalog()[0]["id"] == path.rsplit("/",1)[1]
 
 
@@ -203,9 +202,46 @@ def test_migrations_repeat_and_schema(client, db):
 
 
 def test_internal_error_has_trace(client, monkeypatch, caplog):
-    def unavailable(*args):
+    def unavailable(*args, **kwargs):
         raise RuntimeError("internal diagnostic only")
     monkeypatch.setattr(Studio,"catalog",unavailable)
     status, value, headers = client.call("GET","/api/workshops",headers={"X-Request-ID":"case-500"})
     assert status == 500 and headers["x-request-id"] == value["error"]["request_id"]
     assert "internal diagnostic" not in str(value) and "case-500" in caplog.text
+
+
+def test_pagination_link_stops_at_last_full_page(client):
+    token = new_user(client, "organizer")
+    data = future_workshop()
+    for i in range(4):
+        assert client.call("POST", "/api/workshops", {**data, "title": f"Занятие {i}"}, token)[0] == 201
+    status, first, headers = client.call("GET", "/api/workshops?page=1&size=2")
+    assert status == 200 and len(first) == 2
+    assert headers["link"] == '</api/workshops?page=2&size=2>; rel="next"'
+    _, last, headers = client.call("GET", "/api/workshops?page=2&size=2")
+    assert len(last) == 2 and "link" not in headers
+    assert len({item["id"] for item in first + last}) == 4
+
+
+@pytest.mark.parametrize("method,path,expected", [
+    ("GET", "/api/unknown", 404),
+    ("PUT", "/api/health", 405),
+    ("GET", "/assets/print.webp", 200),
+])
+def test_trace_and_origin_on_router_and_static_responses(client, caplog, method, path, expected):
+    caplog.set_level("INFO", logger="workshop.http")
+    origin = "https://example.test"
+    status, content, headers = client.call(method, path, headers={"Origin": origin, "X-Request-ID": "ui-check"})
+    assert status == expected and headers["x-request-id"] == "ui-check"
+    assert headers["access-control-allow-origin"] == origin
+    assert f"request_id=ui-check method={method} path={path} status={expected}" in caplog.text
+    if expected >= 400:
+        assert content["error"]["request_id"] == "ui-check"
+    else:
+        assert headers["content-type"].split(";")[0] == "image/webp" and content[:4] == b"RIFF"
+
+
+@pytest.mark.parametrize("value", ["4102444800", "2099-01-01T10:00:00", "2099-01-01"])
+def test_workshop_requires_datetime_with_timezone(value):
+    with pytest.raises(ValidationError):
+        Workshop.model_validate({**future_workshop(), "starts_at": value})

@@ -13,12 +13,19 @@ from database import Database, ROOT, execute
 from domain import Account, Problem, Studio, Workshop
 
 log = logging.getLogger("workshop.http")
-ASSETS = {"studio.css", "studio.js", "openapi.json"}
+ASSETS = {
+    "studio.css": "text/css",
+    "studio.js": "text/javascript",
+    "openapi.json": "application/json",
+    "print.webp": "image/webp",
+}
 
 
 def body(model):
     if request.content_type.split(";")[0] != "application/json":
         raise Problem(415, "Передайте JSON")
+    if request.content_length > 16384:
+        raise Problem(413, "Тело запроса слишком велико")
     raw = request.body.read(16385)
     if len(raw) > 16384:
         raise Problem(413, "Тело запроса слишком велико")
@@ -67,7 +74,8 @@ def create_app(db=None, cache=None, origins=None):
                                    socket_timeout=2, socket_connect_timeout=2)
     db.migrate()
     studio = Studio(db, cache)
-    app = Bottle(catchall=False)
+    app = Bottle()
+    app.config["catchall"] = False
     allowed = set(origins if origins is not None else filter(None, os.getenv("CORS_ORIGINS", "").split(",")))
 
     @app.hook("before_request")
@@ -76,6 +84,12 @@ def create_app(db=None, cache=None, origins=None):
         rid = incoming if re.fullmatch(r"[\w-]{1,64}", incoming, flags=re.ASCII) else uuid.uuid4().hex
         request.environ["studio.rid"] = rid
         request.environ["studio.start"] = time.monotonic()
+
+    @app.hook("after_request")
+    def after():
+        rid = request.environ["studio.rid"]
+        log.info("request_id=%s method=%s path=%s status=%s ms=%.2f", rid, request.method,
+                 request.path, response.status_code, 1000 * (time.monotonic() - request.environ["studio.start"]))
         response.set_header("X-Request-ID", rid)
         response.set_header("X-Content-Type-Options", "nosniff")
         response.set_header("Vary", "Origin")
@@ -84,7 +98,7 @@ def create_app(db=None, cache=None, origins=None):
             response.set_header("Access-Control-Allow-Origin", origin)
             response.set_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
             response.set_header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Request-ID")
-            response.set_header("Access-Control-Expose-Headers", "X-Request-ID, Location")
+            response.set_header("Access-Control-Expose-Headers", "X-Request-ID, Location, Link")
 
     def formatted(status, message):
         rid = request.environ["studio.rid"]
@@ -101,10 +115,6 @@ def create_app(db=None, cache=None, origins=None):
             except Exception:
                 log.exception("handler error request_id=%s", request.environ["studio.rid"])
                 return formatted(500, "Внутренняя ошибка")
-            finally:
-                log.info("request_id=%s method=%s path=%s status=%s ms=%.2f", request.environ["studio.rid"],
-                         request.method, request.path, response.status_code,
-                         1000*(time.monotonic()-request.environ["studio.start"]))
         return endpoint
 
     app.install(guarded)
@@ -112,7 +122,6 @@ def create_app(db=None, cache=None, origins=None):
     @app.error(404)
     @app.error(405)
     def missing(err):
-        response.set_header("X-Request-ID", request.environ["studio.rid"])
         return formatted(err.status_code, "Маршрут не найден" if err.status_code == 404 else "Метод недоступен")
 
     def preflight(**params):
@@ -128,7 +137,7 @@ def create_app(db=None, cache=None, origins=None):
     def asset(name):
         if name not in ASSETS:
             raise Problem(404, "Файл не найден")
-        return static_file(name, root=str(ROOT))
+        return static_file(name, root=str(ROOT), mimetype=ASSETS[name])
 
     @app.get("/api/health")
     def health():
@@ -158,7 +167,12 @@ def create_app(db=None, cache=None, origins=None):
 
     @app.get("/api/workshops")
     def catalog():
-        return reply(studio.catalog(number("page", 1, 10000), number("size", 20, 100)))
+        page = number("page", 1, 10000)
+        size = number("size", 20, 100)
+        items = studio.catalog(page, size, lookahead=True)
+        if len(items) > size and page < 10000:
+            response.set_header("Link", f'</api/workshops?page={page+1}&size={size}>; rel="next"')
+        return reply(items[:size])
 
     @app.post("/api/workshops")
     def create():

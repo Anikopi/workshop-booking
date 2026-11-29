@@ -1,4 +1,3 @@
-"""Воспроизводимая демонстрация по HTTP-интерфейсу WSGI, без занятого порта."""
 import io
 import json
 import secrets

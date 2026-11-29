@@ -45,6 +45,7 @@ services:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
       - ./index.html:/site/index.html:ro
       - ./studio.css:/site/assets/studio.css:ro
+      - ./print.webp:/site/assets/print.webp:ro
       - ./studio.js:/site/assets/studio.js:ro
       - ./openapi.json:/site/assets/openapi.json:ro
       - certificates:/certs:ro

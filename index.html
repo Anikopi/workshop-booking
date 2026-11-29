@@ -1,25 +1,64 @@
 <!doctype html>
 <html lang="ru">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Афиша мастерской</title><link rel="stylesheet" href="/assets/studio.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f3e9">
+  <title>Афиша мастерской — расписание и запись</title>
+  <link rel="stylesheet" href="/assets/studio.css">
   <script defer src="/assets/studio.js"></script>
 </head>
 <body>
-<header><a class="brand" href="/">Мастерская</a><nav><a href="#calendar">Афиша</a><a href="#personal">Кабинет</a><a href="/assets/openapi.json">API</a></nav></header>
-<main>
-  <section id="calendar"><h1>Афиша мастер-классов</h1><p id="calendar-note" class="muted"></p>
-    <div id="cards" class="cards"></div><div class="pager"><button type="button" id="prev">Раньше</button><button type="button" id="next">Дальше</button></div></section>
-  <aside id="personal"><h2>Кабинет</h2><p id="status" role="status" aria-live="polite"></p>
-    <form id="account"><label>Логин<input name="handle" required minlength="3" maxlength="40" pattern="[A-Za-z0-9_]+" autocomplete="username"></label>
-      <label>Пароль<input type="password" name="password" required minlength="10" maxlength="128" autocomplete="current-password"></label>
-      <button value="login">Войти</button><button class="secondary" value="register">Создать аккаунт</button></form>
-    <div id="profile" hidden><p id="who"></p><button id="logout" class="secondary">Выйти</button><h3>Мои записи</h3><ul id="mine"></ul>
-      <h3>Уведомления</h3><ul id="notices"></ul><button id="refresh" class="secondary">Обновить кабинет</button>
-      <details><summary>Организовать занятие</summary><form id="create">
-        <label>Название<input name="title" required minlength="2" maxlength="90"></label><label>Начало<input type="datetime-local" name="starts" required></label>
-        <label>Количество мест<input name="capacity" type="number" min="1" max="60" value="8" required></label><button>Опубликовать</button>
-      </form></details></div>
-  </aside>
-</main>
-</body></html>
+  <a class="skip-link" href="#calendar">Перейти к расписанию</a>
+  <header class="masthead wrap">
+    <a class="brand" href="/" aria-label="Мастерская, на главную"><span class="brand-mark" aria-hidden="true"></span>Мастерская</a>
+    <nav aria-label="Основная навигация"><a href="#calendar">Расписание</a><a href="#personal">Кабинет</a></nav>
+  </header>
+  <main class="wrap">
+    <section class="poster" aria-labelledby="poster-title">
+      <div class="poster-copy">
+        <h1 id="poster-title">Афиша<br><em>мастерской</em></h1>
+        <p>Выберите мастер-класс в расписании или предложите своё занятие.</p>
+        <a class="cta" href="#calendar">Смотреть расписание <span aria-hidden="true">↓</span></a>
+      </div>
+      <img src="/assets/print.webp" width="720" height="520" alt="" class="poster-art">
+    </section>
+    <div class="workspace">
+      <section id="calendar" aria-labelledby="calendar-title">
+        <div class="section-head"><h2 id="calendar-title">Расписание</h2><span class="meta" id="page-label"></span></div>
+        <p id="calendar-note" class="calendar-note" role="status">Загружаем расписание…</p>
+        <div id="cards" class="cards"></div>
+        <nav id="pager" class="pager" aria-label="Страницы расписания" hidden>
+          <button type="button" id="prev" class="secondary">← Назад</button><button type="button" id="next" class="secondary">Дальше →</button>
+        </nav>
+      </section>
+      <aside id="personal" aria-labelledby="cabinet-title">
+        <div class="section-head"><h2 id="cabinet-title">Личный кабинет</h2></div>
+        <p id="status" class="feedback" role="status"></p>
+        <form id="account">
+          <label>Логин<input name="handle" required minlength="3" maxlength="40" pattern="[A-Za-z0-9_]+" autocomplete="username" aria-describedby="handle-tip"></label>
+          <small id="handle-tip">От 3 символов: латиница, цифры или _</small>
+          <label>Пароль<input type="password" name="password" required minlength="10" maxlength="128" autocomplete="current-password" aria-describedby="password-tip"></label>
+          <small id="password-tip">От 10 символов</small>
+          <div class="actions"><button value="login">Войти</button><button class="secondary" value="register">Создать аккаунт</button></div>
+        </form>
+        <div id="profile" hidden>
+          <div class="identity"><strong id="who"></strong><button type="button" id="logout" class="text-button">Выйти</button></div>
+          <h3>Мои записи</h3><ul id="mine"></ul>
+          <h3>Уведомления</h3><ul id="notices"></ul>
+          <button type="button" id="refresh" class="secondary">Обновить кабинет</button>
+          <details><summary>Организовать занятие</summary>
+            <form id="create">
+              <label>Название<input name="title" required minlength="2" maxlength="90"></label>
+              <label>Дата и время<input type="datetime-local" name="starts" required></label>
+              <label>Количество мест<input name="capacity" type="number" min="1" max="60" value="8" required></label>
+              <button>Опубликовать</button>
+            </form>
+          </details>
+        </div>
+      </aside>
+    </div>
+  </main>
+  <footer class="wrap"><span>Афиша мастерской</span><a href="/assets/openapi.json">Спецификация API ↗</a></footer>
+</body>
+</html>

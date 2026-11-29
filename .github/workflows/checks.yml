@@ -1,0 +1,28 @@
+name: Проверка мастерской
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  workshop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Тесты с PostgreSQL и Redis
+        run: docker compose -p studio-check -f docker-compose.test.yml up --build --abort-on-container-exit --exit-code-from tests
+      - name: Запуск стенда с HTTPS
+        run: |
+          docker compose up --build -d
+          curl -kfsS --retry 15 --retry-all-errors --retry-delay 2 https://localhost:8443/api/health
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/)" = 308
+      - name: Проверка афиши в Chrome
+        run: |
+          python3 -m venv "$RUNNER_TEMP/studio-browser"
+          "$RUNNER_TEMP/studio-browser/bin/pip" install 'playwright>=1.50,<2'
+          "$RUNNER_TEMP/studio-browser/bin/python" checks/browser_smoke.py
+      - name: Журналы при ошибке
+        if: failure()
+        run: docker compose logs --no-color api edge worker

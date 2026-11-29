@@ -12,7 +12,6 @@ QUEUE = "studio:confirmations"
 
 
 def publish_due(db, queue, now):
-    """SQL хранит задания до подтверждения. Потеря элемента Redis компенсируется повторной публикацией."""
     with db.transaction(write=True) as c:
         suffix = "" if db.sqlite else " FOR UPDATE SKIP LOCKED"
         ids = list(execute(c, """SELECT id FROM outbox WHERE done=0 AND retry_after<=:now

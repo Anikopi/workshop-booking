@@ -178,6 +178,14 @@
                   }
                 }
               }
+            },
+            "headers": {
+              "Link": {
+                "description": "Ссылка следующей страницы с rel=next, если в расписании есть ещё занятия.",
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           },
           "default": {
