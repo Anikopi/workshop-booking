@@ -48,4 +48,10 @@ SEARCH m USING INDEX sqlite_autoindex_members_1 (id=?)
 | jobs.py | 65% |
 | **Всего** | **92%** |
 
-Покрытие измерено для четырёх модулей приложения командой из README. Оба файла Docker Compose прошли `docker compose config --quiet`. Полный Docker-стенд с сетевыми PostgreSQL, Redis и Nginx в этом прогоне не запускался.
+Покрытие измерено для четырёх модулей приложения командой из README. Оба файла Docker Compose прошли `docker compose config --quiet`.
+
+## Полный стенд и проверка в браузере
+
+В [прогоне GitHub Actions](https://github.com/Anikopi/workshop-booking/actions/runs/46281734915) те же 24 теста прошли с PostgreSQL и Redis. Покрытие на этом стенде составило 91%. Nginx вернул 308 на HTTP-запрос, а запрос к `/api/health` по HTTPS завершился успешно.
+
+[Проверка в Chrome](checks/browser_smoke.py) создаёт аккаунт и занятие, бронирует последнее место, дожидается подтверждения от фонового обработчика, отменяет запись и выходит из кабинета. На ширине 320, 390, 768 и 1280 пикселей проверяются границы страницы и доступность обеих колонок.
