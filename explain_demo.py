@@ -1,6 +1,10 @@
 import sqlite3
 
-from database import ROOT
+from pathlib import Path
+from statistics import median
+from time import perf_counter_ns
+
+ROOT = Path(__file__).resolve().parent
 
 
 def run():
@@ -14,6 +18,15 @@ def run():
         def plan():
             for row in db.execute("EXPLAIN QUERY PLAN " + query, (2_000_100_000,)):
                 print(row[3])
+            args = (2_000_100_000,)
+            db.execute(query, args).fetchall()
+            samples = []
+            for _ in range(31):
+                start = perf_counter_ns()
+                rows = db.execute(query, args).fetchall()
+                samples.append((perf_counter_ns() - start) / 1_000_000)
+                assert len(rows) == 20
+            print(f"Median of 31 runs (ms): {median(samples):.4f}")
         print("Without schedule index:")
         plan()
         db.executescript((ROOT/"002_indexes.sql").read_text(encoding="utf-8"))

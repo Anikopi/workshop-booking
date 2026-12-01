@@ -11,7 +11,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictInt, fie
 from redis.exceptions import RedisError
 from sqlalchemy.exc import IntegrityError
 
-from database import WorkshopRepository, execute
+from database import WorkshopRepository
 
 log = logging.getLogger("workshop")
 ROUNDS = 600_000
@@ -80,40 +80,37 @@ class Studio:
         digest = salt.hex() + ":" + password_hash(data.password, salt)
         try:
             with self.db.transaction(write=True) as c:
-                execute(c, "INSERT INTO members VALUES (:id,:handle,:digest)", id=uid, handle=handle, digest=digest)
+                self.repo.add_member(c, uid, handle, digest)
         except IntegrityError as exc:
             raise Problem(409, "Этот логин занят") from exc
         return {"id": uid, "handle": handle}
 
     def login(self, data):
         with self.db.transaction() as c:
-            row = execute(c, "SELECT id, secret FROM members WHERE handle=:h", h=data.handle.lower()).mappings().first()
+            row = self.repo.credentials(c, data.handle.lower())
         salt, known = row["secret"].split(":") if row else ("0" * 32, "0" * 64)
         matches = hmac.compare_digest(password_hash(data.password, bytes.fromhex(salt)), known)
         if not row or not matches:
             raise Problem(401, "Проверьте логин и пароль")
         token = secrets.token_urlsafe(32)
         with self.db.transaction(write=True) as c:
-            execute(c, "INSERT INTO sessions VALUES (:t,:u,:e)", t=token_hash(token),
-                    u=row["id"], e=int(self.clock())+86400)
+            self.repo.add_session(c, token_hash(token), row["id"], int(self.clock())+86400)
         return {"token": token, "expires_in": 86400}
 
     def member(self, token):
         with self.db.transaction() as c:
-            row = execute(c, """SELECT m.id, m.handle FROM members m JOIN sessions s ON m.id=s.member_id
-                WHERE s.digest=:token AND s.expires_at>:now""", token=token_hash(token),
-                          now=int(self.clock())).mappings().first()
+            row = self.repo.session_member(c, token_hash(token), int(self.clock()))
         if not row:
             raise Problem(401, "Нужна действующая сессия")
         return dict(row)
 
     def logout(self, token):
         with self.db.transaction(write=True) as c:
-            execute(c, "DELETE FROM sessions WHERE digest=:t", t=token_hash(token))
+            self.repo.revoke_session(c, token_hash(token))
 
     def catalog(self, page=1, size=20, *, lookahead=False):
         with self.db.transaction() as c:
-            revision = execute(c, "SELECT revision FROM catalog_version WHERE id=1").scalar_one()
+            revision = self.repo.revision(c)
             key = f"studio:catalog:{revision}:{page}:{size}"
             if lookahead:
                 key += ":next"
@@ -146,21 +143,17 @@ class Studio:
         with self.db.transaction(write=True) as c:
             if wid is None:
                 wid = new_id()
-                execute(c, """INSERT INTO workshops(id,host_id,title,starts_at,capacity)
-                    VALUES(:id,:uid,:title,:start,:capacity)""",
-                        id=wid, uid=uid, title=data.title, start=start, capacity=data.capacity)
+                self.repo.insert_workshop(c, wid, uid, data.title, start, data.capacity)
             else:
                 self._owned(c, uid, wid)
-                result = execute(c, """UPDATE workshops SET title=:title,starts_at=:start,capacity=:cap
-                    WHERE id=:id AND booked<=:cap""", id=wid, title=data.title, start=start, cap=data.capacity)
-                if not result.rowcount:
+                result = self.repo.change_workshop(c, wid, data.title, start, data.capacity)
+                if not result:
                     raise Problem(409, "Вместимость меньше числа записей")
             self.repo.bump(c)
             return public_workshop(self.repo.get(c, wid))
 
     def _owned(self, c, uid, wid):
-        lock = "" if self.db.sqlite else " FOR UPDATE"
-        host = execute(c, "SELECT host_id FROM workshops WHERE id=:id" + lock, id=wid).scalar()
+        host = self.repo.locked_owner(c, wid)
         if not host:
             raise Problem(404, "Занятие не найдено")
         if host != uid:
@@ -169,40 +162,36 @@ class Studio:
     def delete(self, uid, wid):
         with self.db.transaction(write=True) as c:
             self._owned(c, uid, wid)
-            if not execute(c, "DELETE FROM workshops WHERE id=:id AND booked=0", id=wid).rowcount:
+            if not self.repo.delete_empty(c, wid):
                 raise Problem(409, "Сначала отмените записи")
             self.repo.bump(c)
 
     def reserve(self, uid, wid):
         with self.db.transaction(write=True) as c:
-            if not execute(c, """UPDATE workshops SET booked=booked+1
-                WHERE id=:id AND booked<capacity AND starts_at>:now""", id=wid, now=int(self.clock())).rowcount:
+            if not self.repo.take_seat(c, wid, int(self.clock())):
                 if not self.repo.get(c, wid):
                     raise Problem(404, "Занятие не найдено")
                 raise Problem(409, "Запись закрыта или места закончились")
             bid = new_id()
             try:
-                execute(c, "INSERT INTO bookings VALUES (:id,:u,:w)", id=bid, u=uid, w=wid)
+                self.repo.insert_booking(c, bid, uid, wid)
             except IntegrityError as exc:
                 raise Problem(409, "Вы уже записаны") from exc
             title = self.repo.get(c, wid)["title"]
-            execute(c, "INSERT INTO outbox(id,member_id,message) VALUES (:id,:u,:msg)",
-                    id=bid, u=uid, msg=f"Запись подтверждена · {title}")
+            self.repo.enqueue_confirmation(c, bid, uid, f"Запись подтверждена · {title}")
             self.repo.bump(c)
             return {"id": bid, "workshop_id": wid}
 
     def cancel(self, uid, wid):
         with self.db.transaction(write=True) as c:
-            lock = "" if self.db.sqlite else " FOR UPDATE"
-            execute(c, "SELECT id FROM workshops WHERE id=:id" + lock, id=wid).first()
-            if not execute(c, "DELETE FROM bookings WHERE member_id=:u AND workshop_id=:w", u=uid,w=wid).rowcount:
+            self.repo.lock_workshop(c, wid)
+            if not self.repo.delete_booking(c, uid, wid):
                 raise Problem(404, "Активная запись не найдена")
-            execute(c, "UPDATE workshops SET booked=booked-1 WHERE id=:w", w=wid)
+            self.repo.release_seat(c, wid)
             self.repo.bump(c)
 
     def mine(self, uid):
         with self.db.transaction() as c:
-            rows = execute(c, """SELECT b.id,b.workshop_id,w.title FROM bookings b
-                JOIN workshops w ON w.id=b.workshop_id WHERE b.member_id=:u ORDER BY w.starts_at,w.id""", u=uid)
-            notices = execute(c, "SELECT event_id,message FROM notifications WHERE member_id=:u ORDER BY event_id", u=uid)
-            return {"bookings": [dict(r) for r in rows.mappings()], "notifications": [dict(r) for r in notices.mappings()]}
+            rows = self.repo.bookings_for(c, uid)
+            notices = self.repo.notices_for(c, uid)
+            return {"bookings": [dict(r) for r in rows], "notifications": [dict(r) for r in notices]}

@@ -15,6 +15,7 @@ jobs:
         run: docker compose -p studio-check -f docker-compose.test.yml up --build --abort-on-container-exit --exit-code-from tests
       - name: Запуск стенда с HTTPS
         run: |
+          python -c "import secrets; print('POSTGRES_PASSWORD=' + secrets.token_hex(24))" > .env
           docker compose up --build -d
           curl -kfsS --retry 15 --retry-all-errors --retry-delay 2 https://localhost:8443/api/health
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/)" = 308
@@ -23,6 +24,17 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/studio-browser"
           "$RUNNER_TEMP/studio-browser/bin/pip" install 'playwright>=1.50,<2'
           "$RUNNER_TEMP/studio-browser/bin/python" checks/browser_smoke.py
+      - name: Проверка прокси и диагностики
+        run: python checks/edge_check.py
+      - name: Снимок Network в Chrome DevTools
+        run: '"$RUNNER_TEMP/studio-browser/bin/python" checks/network_capture.py'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: workshop-evidence
+          path: |
+            evidence/devtools.png
+            evidence/trace.txt
+          if-no-files-found: error
       - name: Журналы при ошибке
         if: failure()
         run: docker compose logs --no-color api edge worker

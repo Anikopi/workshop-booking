@@ -1,0 +1,9 @@
+Without schedule index:
+SCAN w
+SEARCH m USING INDEX sqlite_autoindex_members_1 (id=?)
+USE TEMP B-TREE FOR ORDER BY
+Median of 31 runs (ms): 0.3821
+With schedule index:
+SEARCH w USING INDEX ix_workshops_start (starts_at>?)
+SEARCH m USING INDEX sqlite_autoindex_members_1 (id=?)
+Median of 31 runs (ms): 0.0101

@@ -6,6 +6,7 @@ import time
 import uuid
 
 from bottle import Bottle, HTTPResponse, request, response, static_file
+from prometheus_client import CollectorRegistry, Counter, Histogram, generate_latest, CONTENT_TYPE_LATEST
 from pydantic import ValidationError
 from redis import Redis
 
@@ -74,6 +75,9 @@ def create_app(db=None, cache=None, origins=None):
                                    socket_timeout=2, socket_connect_timeout=2)
     db.migrate()
     studio = Studio(db, cache)
+    registry = CollectorRegistry()
+    calls = Counter("studio_http_requests", "Completed HTTP requests", ["method", "status"], registry=registry)
+    latency = Histogram("studio_http_duration_seconds", "HTTP response time", registry=registry)
     app = Bottle()
     app.config["catchall"] = False
     allowed = set(origins if origins is not None else filter(None, os.getenv("CORS_ORIGINS", "").split(",")))
@@ -88,6 +92,10 @@ def create_app(db=None, cache=None, origins=None):
     @app.hook("after_request")
     def after():
         rid = request.environ["studio.rid"]
+        if request.path != "/metrics":
+            method = request.method if request.method in {"GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS"} else "OTHER"
+            calls.labels(method, str(response.status_code)).inc()
+            latency.observe(time.monotonic() - request.environ["studio.start"])
         log.info("request_id=%s method=%s path=%s status=%s ms=%.2f", rid, request.method,
                  request.path, response.status_code, 1000 * (time.monotonic() - request.environ["studio.start"]))
         response.set_header("X-Request-ID", rid)
@@ -138,6 +146,11 @@ def create_app(db=None, cache=None, origins=None):
         if name not in ASSETS:
             raise Problem(404, "Файл не найден")
         return static_file(name, root=str(ROOT), mimetype=ASSETS[name])
+
+    @app.get("/metrics")
+    def metrics():
+        response.content_type = CONTENT_TYPE_LATEST
+        return generate_latest(registry)
 
     @app.get("/api/health")
     def health():

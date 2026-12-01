@@ -1,0 +1,9 @@
+groups:
+  - name: workshop
+    rules:
+      - alert: WorkshopInstanceDown
+        expr: up{job="studio"} == 0
+        for: 1m
+      - alert: WorkshopServerErrors
+        expr: sum(rate(studio_http_requests_total{status=~"5.."}[5m])) > 0
+        for: 2m

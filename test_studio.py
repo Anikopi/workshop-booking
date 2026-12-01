@@ -3,6 +3,7 @@ import os
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
+from contextlib import nullcontext
 from unittest.mock import Mock
 
 import pytest
@@ -16,7 +17,7 @@ from sqlalchemy.engine import make_url
 from application import create_app
 from database import Database, ROOT, WorkshopRepository, execute
 from demo import Client, future_workshop
-from domain import Studio, Workshop
+from domain import Problem, Studio, Workshop
 from jobs import QUEUE, deliver, publish_due
 
 
@@ -245,3 +246,37 @@ def test_trace_and_origin_on_router_and_static_responses(client, caplog, method,
 def test_workshop_requires_datetime_with_timezone(value):
     with pytest.raises(ValidationError):
         Workshop.model_validate({**future_workshop(), "starts_at": value})
+
+
+@pytest.mark.parametrize("exists,code", [(True, 409), (False, 404)])
+def test_reserve_without_available_seat(exists, code):
+    db = Mock()
+    db.transaction.return_value = nullcontext("connection")
+    repo = Mock(spec=WorkshopRepository)
+    repo.take_seat.return_value = 0
+    repo.get.return_value = {"id": "ink"} if exists else None
+    with pytest.raises(Problem) as failure:
+        Studio(db, repo=repo, clock=lambda: 120).reserve("guest", "ink")
+    assert failure.value.status == code
+    repo.take_seat.assert_called_once_with("connection", "ink", 120)
+    repo.insert_booking.assert_not_called()
+    repo.enqueue_confirmation.assert_not_called()
+
+
+def test_reserve_last_seat_without_database():
+    db = Mock()
+    db.transaction.return_value = nullcontext("connection")
+    repo = Mock(spec=WorkshopRepository)
+    repo.take_seat.return_value = 1
+    repo.get.return_value = {"title": "Линогравюра"}
+    booking = Studio(db, repo=repo, clock=lambda: 120).reserve("guest", "ink")
+    repo.insert_booking.assert_called_once_with("connection", booking["id"], "guest", "ink")
+    repo.enqueue_confirmation.assert_called_once_with("connection", booking["id"], "guest", "Запись подтверждена · Линогравюра")
+    repo.bump.assert_called_once_with("connection")
+
+
+def test_metrics_observe_http_requests(client):
+    client.call("GET", "/api/health")
+    status, payload, _ = client.call("GET", "/metrics")
+    assert status == 200 and b'studio_http_requests_total{method="GET",status="200"}' in payload
+    assert b"studio_http_duration_seconds_count" in payload

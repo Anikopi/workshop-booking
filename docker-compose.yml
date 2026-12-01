@@ -1,7 +1,7 @@
 x-app: &app
   build: .
   environment:
-    DATABASE_URL: postgresql+psycopg2://studio:studio@db:5432/studio
+    DATABASE_URL: postgresql+psycopg2://studio:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/studio
     REDIS_URL: redis://redis:6379/0
     CORS_ORIGINS: https://localhost:8443
   depends_on:
@@ -11,7 +11,7 @@ x-app: &app
 services:
   db:
     image: postgres:16-alpine
-    environment: {POSTGRES_USER: studio, POSTGRES_PASSWORD: studio, POSTGRES_DB: studio}
+    environment: {POSTGRES_USER: studio, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}", POSTGRES_DB: studio}
     volumes: [database:/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U studio -d studio"]
@@ -26,6 +26,11 @@ services:
       timeout: 2s
       retries: 20
   api: *app
+  api2: *app
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    ports: ["127.0.0.1:9090:9090"]
+    volumes: ["./prometheus.yml:/etc/prometheus/prometheus.yml:ro", "./alerts.yml:/etc/prometheus/alerts.yml:ro"]
   worker:
     <<: *app
     command: ["python", "jobs.py"]
@@ -52,6 +57,7 @@ services:
     depends_on:
       cert: {condition: service_completed_successfully}
       api: {condition: service_started}
+      api2: {condition: service_started}
 volumes:
   database:
   certificates:
