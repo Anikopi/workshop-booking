@@ -10,7 +10,7 @@
 
 ## Как проверить
 
-`python -m pytest -q -k "auth_lifecycle or migrations_repeat"`. После выхода повторный запрос к профилю со старым токеном возвращает 401.
+`python -m pytest -q -k "auth_lifecycle or migrations_repeat"`. После выхода повторный запрос к профилю со старым токеном возвращает 401. Вход и выход через афишу: [кабинет участника](evidence/screenshots/lab06_cabinet.png), [выход из кабинета](evidence/screenshots/lab06_logout.png).
 
 ### Занятие 7. Состояние пользователя
 

@@ -188,6 +188,8 @@ def test_cors_and_static(client):
     status, _, headers = client.call("OPTIONS",path,headers={"Origin":"https://example.test"})
     assert status == 204 and headers["access-control-allow-origin"] == "https://example.test"
     assert client.call("GET","/")[0] == 200
+    status, page, _ = client.call("GET","/docs")
+    assert status == 200 and b"swagger-ui" in page
     assert client.call("GET","/assets/studio.css")[0] == 200
     assert client.call("GET","/assets/openapi.json")[1]["openapi"] == "3.1.0"
     assert client.call("GET","/assets/database.py")[0] == 404

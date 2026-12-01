@@ -20,6 +20,8 @@
 
 `python -m pytest -q -k crud_and_ownership` создаёт занятие, проверяет местоположение ресурса, читает, изменяет и удаляет его. Повторное чтение даёт 404.
 
+Интерактивная проверка контракта — на странице `/docs` (Swagger UI): [обзор эндпоинтов](evidence/screenshots/lab02_docs_overview.png), [ответ 200 со страницей расписания](evidence/screenshots/lab02_docs_get_200.png). Тот же сценарий через афишу: [публикация занятия](evidence/screenshots/lab02_create_workshop.png), [запись участника](evidence/screenshots/lab02_booking.png).
+
 ### Занятие 3. Проектирование ресурсов
 
 1–2. Для блога коллекции — `/posts`, `/tags`, `/categories` и `/posts/{id}/comments`. GET читает список или объект, POST создаёт, PUT заменяет, PATCH изменяет отдельные поля, DELETE удаляет. Лайк одного пользователя удобно представить как `PUT /posts/{id}/likes/me`; популярные посты — `GET /posts?sort=-likes`.

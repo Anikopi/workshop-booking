@@ -17,7 +17,7 @@ Pydantic проверяет диапазон вместимости 1–60, ти
 
 ## Как проверить
 
-`python -m pytest -q -k "capacity or errors_and_limits or internal_error"`. Для проверки 500 тест подменяет метод каталога. Подробности исключения остаются в журнале.
+`python -m pytest -q -k "capacity or errors_and_limits or internal_error"`. Для проверки 500 тест подменяет метод каталога. Подробности исключения остаются в журнале. Ответы на неверные данные видны и в Swagger UI: [422 с перечнем полей](evidence/screenshots/lab03_docs_validation_422.png), [404 на неизвестное занятие](evidence/screenshots/lab03_docs_get_404.png), а в афише — [занятое последнее место](evidence/screenshots/lab03_no_seats.png).
 
 ### Занятие 4. Входные данные и ошибки
 

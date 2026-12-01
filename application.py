@@ -141,6 +141,10 @@ def create_app(db=None, cache=None, origins=None):
     def home():
         return static_file("index.html", root=str(ROOT))
 
+    @app.get("/docs")
+    def docs():
+        return static_file("docs.html", root=str(ROOT))
+
     @app.get("/assets/<name>")
     def asset(name):
         if name not in ASSETS:
