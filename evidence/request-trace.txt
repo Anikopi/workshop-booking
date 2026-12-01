@@ -1,0 +1,6 @@
+GET /api/no-such-route
+HTTP 404
+X-Request-ID: 29f265dd8705a5aa9aef55f91082d205
+{"error": {"status": 404, "message": "Маршрут не найден", "request_id": "29f265dd8705a5aa9aef55f91082d205"}}
+api2-1  | INFO workshop.http request_id=29f265dd8705a5aa9aef55f91082d205 method=GET path=/api/no-such-route status=404 ms=0.08
+edge-1  | 29f265dd8705a5aa9aef55f91082d205 GET /api/no-such-route 404 upstream=172.19.0.7:8000 time=0.001

@@ -12,6 +12,30 @@
 
 `python -m pytest -q -k "auth_lifecycle or migrations_repeat"`. После выхода повторный запрос к профилю со старым токеном возвращает 401.
 
+### Занятие 7. Состояние пользователя
+
+1–4. В схеме с cookie сервер возвращает Set-Cookie, браузер хранит значение и отправляет Cookie автоматически. Серверную сессию можно отозвать удалением записи. У JWT получатель проверяет подпись и срок действия. Мгновенный отзыв JWT потребовал бы отдельного списка отозванных идентификаторов. В мастерской действует серверная сессия сроком в сутки.
+5–9. Для cookie-авторизации нужны ограничение SameSite и проверка CSRF для изменяющих запросов. HttpOnly закрывает чтение cookie из JavaScript, Secure требует HTTPS, Max-Age задаёт время жизни. При использовании Redis для сессий ключу нужен TTL. В JWT-схеме долгоживущий refresh-токен заменяется при обновлении. Здесь браузер явно отправляет заголовок Authorization; срок и отзыв контролирует SQL.
+10. Воспроизводимая проверка на локальном стенде в Bash. Для каждого запуска создаётся новый тестовый аккаунт.
+
+```bash
+base=https://localhost:8443/api
+account=$(python3 -c 'import json,secrets; print(json.dumps({"handle":"print_"+secrets.token_hex(4),"password":secrets.token_urlsafe(20)}))')
+curl -ksS -H 'Content-Type: application/json' -d "$account" "$base/members"
+token=$(curl -kfsS -H 'Content-Type: application/json' -d "$account" "$base/sessions" | python3 -c 'import sys,json; print(json.load(sys.stdin)["token"])')
+curl -ki -H "Authorization: Bearer $token" "$base/me"
+curl -ki -X DELETE -H "Authorization: Bearer $token" "$base/sessions/current"
+curl -ki -H "Authorization: Bearer $token" "$base/me"
+```
+
+При чтении профиля до выхода ожидается 200, при выходе 204, при повторном чтении 401.
+
+### Занятие 8. База данных
+
+1–4. SQLAlchemy создаёт engine из DATABASE_URL. Миграция 001 задаёт PK, FK, ограничения вместимости и UNIQUE. Репозиторий выполняет CRUD занятий; текст SQL и значения параметров передаются раздельно.
+5–7. JOIN присоединяет организатора к занятию в одном запросе. Миграции выполняются в порядке имён; таблица migrations фиксирует завершённые шаги. Используется SQLAlchemy Core с явным SQL.
+8–10. Engine повторно использует соединения; контекст транзакции возвращает соединение по завершении. Для асинхронного варианта понадобились бы async engine и совместимый драйвер. У синхронного API отдельный worker выполняет доставку уведомлений вне процесса HTTP.
+
 ## Вопросы к защите
 
 **Почему токен можно отозвать сразу?** Каждый защищённый обработчик сверяет его хеш и срок действия с таблицей сессий.

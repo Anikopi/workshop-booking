@@ -10,6 +10,21 @@
 
 Запустите приложение по [README](README.md), затем выполните `curl.exe -i http://127.0.0.1:8000/api/health`. Ожидаются статус 200, тип `application/json`, заголовок `X-Request-ID` и тело `{"status":"ok"}`. На полном стенде команда `docker compose ps` показывает службы, а `docker compose logs api` выводит запросы к API.
 
+### Занятие 1. HTTP
+
+1. В примере курса `POST /api/users` создаёт пользователя. Host выбирает узел, Authorization передаёт учётные данные, Content-Type описывает JSON, Content-Length измеряет байты тела. Сервер читает имя, почту и возраст из объекта JSON.
+2. Для списка подходит 200, для создания 201, для удаления без тела 204. Неизвестный ID даёт 404, занятый логин 409, отсутствующая сессия 401, неожиданная ошибка 500. Неверный формат запроса даёт 400, нарушение схемы в мастерской — 422.
+3. DNS возвращает адрес узла и кэширует его на срок TTL. Для HTTPS на явно заданном порту 8080 браузер пытается установить TLS именно там. Обычные порты HTTP и HTTPS — 80 и 443. Адреса localhost — 127.0.0.1 и ::1.
+4. Браузер устанавливает TLS с Nginx. Прокси выбирает API, Bottle находит обработчик, сервис и репозиторий обращаются к PostgreSQL. Ответ возвращается через тот же прокси.
+5. HTML — `text/html`, JSON — `application/json`, XML — `application/xml`, PNG — `image/png`, форма с файлом — `multipart/form-data`, CSS — `text/css`, JavaScript — `text/javascript`.
+6–8. На запущенном стенде выполните `curl -ki https://localhost:8443/api/health`. В Chrome откройте Network и обновите адрес. В строке health метод GET, в Headers статус 200 и X-Request-ID, в Response — объект со статусом ok. Проверка открывает саму панель DevTools и сохраняет снимок вкладки Headers в `workshop-evidence/devtools.png`. [Запуски с артефактами](https://github.com/Anikopi/workshop-booking/actions/workflows/checks.yml)
+
+### Занятие 2. Docker
+
+1–5. В Compose списками заданы порты и тома, словарями — сервисы и их окружение. Общие параметры двух API и worker находятся в `x-app`. Dockerfile собирает Python-окружение и запускает Waitress. Compose передаёт строку БД и адрес Redis при старте.
+6–8. `docker compose up -d --build` собирает и запускает стенд, `docker compose ps` показывает состояние, `docker compose logs db api edge` помогает различить проблему БД и ошибку маршрутизации.
+9–10. Данные PostgreSQL лежат в именованном томе. Обычный `docker compose down` сохраняет его. Имена db, redis, api и api2 разрешаются внутри сети Compose. Из браузера приложение доступно через опубликованный порт Nginx.
+
 ## Вопросы к защите
 
 **Зачем ручке здоровья нужна БД?** Сервис выполняет `SELECT 1`. Если БД недоступна, API не сможет принять запись.
