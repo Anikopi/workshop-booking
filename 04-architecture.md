@@ -14,7 +14,7 @@
 
 ```mermaid
 flowchart TD
-    H["HTTP-обработчик Bottle"] --> S["Studio: правила и транзакция"]
+    H["HTTP-обработчик FastAPI"] --> S["Studio: правила и транзакция"]
     S --> R["WorkshopRepository: запросы"]
     S --> C["Redis: кэш расписания"]
     R --> D["PostgreSQL / SQLite"]

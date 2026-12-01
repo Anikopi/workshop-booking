@@ -5,7 +5,8 @@ import re
 import time
 import uuid
 
-from bottle import Bottle, HTTPResponse, request, response, static_file
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse, Response
 from prometheus_client import CollectorRegistry, Counter, Histogram, generate_latest, CONTENT_TYPE_LATEST
 from pydantic import ValidationError
 from redis import Redis
@@ -22,12 +23,16 @@ ASSETS = {
 }
 
 
-def body(model):
-    if request.content_type.split(";")[0] != "application/json":
+async def body(request, model):
+    if request.headers.get("content-type", "").split(";")[0] != "application/json":
         raise Problem(415, "Передайте JSON")
-    if request.content_length > 16384:
+    try:
+        declared = int(request.headers.get("content-length") or 0)
+    except ValueError:
+        declared = 0
+    if declared > 16384:
         raise Problem(413, "Тело запроса слишком велико")
-    raw = request.body.read(16385)
+    raw = await request.body()
     if len(raw) > 16384:
         raise Problem(413, "Тело запроса слишком велико")
     try:
@@ -41,16 +46,16 @@ def body(model):
         raise Problem(422, "Проверьте поля: " + fields) from None
 
 
-def bearer():
-    scheme, _, token = request.get_header("Authorization", "").partition(" ")
+def bearer(request):
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
     if scheme.lower() != "bearer" or not token or len(token) > 128:
         raise Problem(401, "Требуется токен сессии")
     return token
 
 
-def number(key, default, maximum):
+def number(request, key, default, maximum):
     try:
-        value = int(request.query.get(key, default))
+        value = int(request.query_params.get(key, default))
         if 1 <= value <= maximum:
             return value
     except ValueError:
@@ -59,11 +64,8 @@ def number(key, default, maximum):
 
 
 def reply(value, status=200, location=None):
-    response.status = status
-    if location:
-        response.set_header("Location", location)
-    response.content_type = "application/json; charset=utf-8"
-    return json.dumps(value, ensure_ascii=False)
+    headers = {"Location": location} if location else None
+    return JSONResponse(value, status_code=status, headers=headers)
 
 
 def create_app(db=None, cache=None, origins=None):
@@ -78,155 +80,152 @@ def create_app(db=None, cache=None, origins=None):
     registry = CollectorRegistry()
     calls = Counter("studio_http_requests", "Completed HTTP requests", ["method", "status"], registry=registry)
     latency = Histogram("studio_http_duration_seconds", "HTTP response time", registry=registry)
-    app = Bottle()
-    app.config["catchall"] = False
     allowed = set(origins if origins is not None else filter(None, os.getenv("CORS_ORIGINS", "").split(",")))
 
-    @app.hook("before_request")
-    def before():
-        incoming = request.get_header("X-Request-ID", "")
-        rid = incoming if re.fullmatch(r"[\w-]{1,64}", incoming, flags=re.ASCII) else uuid.uuid4().hex
-        request.environ["studio.rid"] = rid
-        request.environ["studio.start"] = time.monotonic()
+    app = FastAPI(title="Афиша мастерской", version="1.0.0",
+                  docs_url="/docs", openapi_url="/assets/openapi.json")
+    app.openapi = lambda: json.loads((ROOT / "openapi.json").read_text(encoding="utf-8"))
 
-    @app.hook("after_request")
-    def after():
-        rid = request.environ["studio.rid"]
-        if request.path != "/metrics":
+    def formatted(request, status, message):
+        rid = getattr(request.state, "rid", "")
+        return JSONResponse({"error": {"status": status, "message": message, "request_id": rid}},
+                            status_code=status)
+
+    @app.exception_handler(Problem)
+    async def problem(request, exc):
+        return formatted(request, exc.status, str(exc))
+
+    @app.middleware("http")
+    async def trace(request, call_next):
+        incoming = request.headers.get("x-request-id", "")
+        rid = incoming if re.fullmatch(r"[\w-]{1,64}", incoming, flags=re.ASCII) else uuid.uuid4().hex
+        request.state.rid = rid
+        start = time.monotonic()
+        origin = request.headers.get("origin")
+        if request.method == "OPTIONS" and request.url.path.startswith("/api/"):
+            if origin in allowed:
+                response = Response(status_code=204)
+            else:
+                response = formatted(request, 403, "Источник не разрешён")
+        else:
+            try:
+                response = await call_next(request)
+            except Exception:
+                log.exception("handler error request_id=%s", rid)
+                response = formatted(request, 500, "Внутренняя ошибка")
+            if response.status_code in (404, 405):
+                raw = b""
+                async for chunk in response.body_iterator:
+                    raw += chunk
+                try:
+                    ours = isinstance(json.loads(raw), dict) and b'"error"' in raw
+                except ValueError:
+                    ours = False
+                if ours:
+                    response = Response(raw, status_code=response.status_code,
+                                        headers=dict(response.headers), media_type="application/json")
+                elif response.status_code == 405:
+                    response = formatted(request, 405, "Метод недоступен")
+                else:
+                    response = formatted(request, 404, "Маршрут не найден")
+        if request.url.path != "/metrics":
             method = request.method if request.method in {"GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS"} else "OTHER"
             calls.labels(method, str(response.status_code)).inc()
-            latency.observe(time.monotonic() - request.environ["studio.start"])
+            latency.observe(time.monotonic() - start)
         log.info("request_id=%s method=%s path=%s status=%s ms=%.2f", rid, request.method,
-                 request.path, response.status_code, 1000 * (time.monotonic() - request.environ["studio.start"]))
-        response.set_header("X-Request-ID", rid)
-        response.set_header("X-Content-Type-Options", "nosniff")
-        response.set_header("Vary", "Origin")
-        origin = request.get_header("Origin")
+                 request.url.path, response.status_code, 1000 * (time.monotonic() - start))
+        response.headers["X-Request-ID"] = rid
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Vary"] = "Origin"
         if origin in allowed:
-            response.set_header("Access-Control-Allow-Origin", origin)
-            response.set_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-            response.set_header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Request-ID")
-            response.set_header("Access-Control-Expose-Headers", "X-Request-ID, Location, Link")
-
-    def formatted(status, message):
-        rid = request.environ["studio.rid"]
-        return reply({"error": {"status": status, "message": message, "request_id": rid}}, status)
-
-    def guarded(callback):
-        def endpoint(*args, **kwargs):
-            try:
-                return callback(*args, **kwargs)
-            except Problem as exc:
-                return formatted(exc.status, str(exc))
-            except HTTPResponse:
-                raise
-            except Exception:
-                log.exception("handler error request_id=%s", request.environ["studio.rid"])
-                return formatted(500, "Внутренняя ошибка")
-        return endpoint
-
-    app.install(guarded)
-
-    @app.error(404)
-    @app.error(405)
-    def missing(err):
-        return formatted(err.status_code, "Маршрут не найден" if err.status_code == 404 else "Метод недоступен")
-
-    def preflight(**params):
-        if request.get_header("Origin") not in allowed:
-            raise Problem(403, "Источник не разрешён")
-        response.status = 204
+            response.headers["Access-Control-Allow-Origin"] = origin
+            response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
+            response.headers["Access-Control-Allow-Headers"] = "Authorization, Content-Type, X-Request-ID"
+            response.headers["Access-Control-Expose-Headers"] = "X-Request-ID, Location, Link"
+        return response
 
     @app.get("/")
-    def home():
-        return static_file("index.html", root=str(ROOT))
+    async def home():
+        return FileResponse(str(ROOT / "index.html"))
 
-    @app.get("/docs")
-    def docs():
-        return static_file("docs.html", root=str(ROOT))
-
-    @app.get("/assets/<name>")
-    def asset(name):
+    @app.get("/assets/{name}")
+    async def asset(name: str):
         if name not in ASSETS:
             raise Problem(404, "Файл не найден")
-        return static_file(name, root=str(ROOT), mimetype=ASSETS[name])
+        return FileResponse(str(ROOT / name), media_type=ASSETS[name])
 
     @app.get("/metrics")
-    def metrics():
-        response.content_type = CONTENT_TYPE_LATEST
-        return generate_latest(registry)
+    async def metrics():
+        return Response(generate_latest(registry), media_type=CONTENT_TYPE_LATEST)
 
     @app.get("/api/health")
-    def health():
+    async def health():
         with db.transaction() as c:
             execute(c, "SELECT 1").scalar_one()
         return reply({"status": "ok"})
 
     @app.post("/api/members")
-    def register():
-        return reply(studio.register(body(Account)), 201)
+    async def register(request: Request):
+        return reply(studio.register(await body(request, Account)), 201)
 
     @app.post("/api/sessions")
-    def login():
-        return reply(studio.login(body(Account)), 201)
+    async def login(request: Request):
+        return reply(studio.login(await body(request, Account)), 201)
 
     @app.delete("/api/sessions/current")
-    def logout():
-        token = bearer()
+    async def logout(request: Request):
+        token = bearer(request)
         studio.member(token)
         studio.logout(token)
-        response.status = 204
+        return Response(status_code=204)
 
     @app.get("/api/me")
-    def profile():
-        member = studio.member(bearer())
+    async def profile(request: Request):
+        member = studio.member(bearer(request))
         return reply({**member, **studio.mine(member["id"])})
 
     @app.get("/api/workshops")
-    def catalog():
-        page = number("page", 1, 10000)
-        size = number("size", 20, 100)
+    async def catalog(request: Request):
+        page = number(request, "page", 1, 10000)
+        size = number(request, "size", 20, 100)
         items = studio.catalog(page, size, lookahead=True)
+        headers = {}
         if len(items) > size and page < 10000:
-            response.set_header("Link", f'</api/workshops?page={page+1}&size={size}>; rel="next"')
-        return reply(items[:size])
+            headers["Link"] = f'</api/workshops?page={page+1}&size={size}>; rel="next"'
+        return JSONResponse(items[:size], headers=headers)
 
     @app.post("/api/workshops")
-    def create():
-        item = studio.save(studio.member(bearer())["id"], body(Workshop))
-        return reply(item, 201, "/api/workshops/"+item["id"])
+    async def create(request: Request):
+        item = studio.save(studio.member(bearer(request))["id"], await body(request, Workshop))
+        return reply(item, 201, "/api/workshops/" + item["id"])
 
-    @app.get("/api/workshops/<wid>")
-    def detail(wid):
+    @app.get("/api/workshops/{wid}")
+    async def detail(wid: str):
         return reply(studio.get(wid))
 
-    @app.put("/api/workshops/<wid>")
-    def update(wid):
-        return reply(studio.save(studio.member(bearer())["id"], body(Workshop), wid))
+    @app.put("/api/workshops/{wid}")
+    async def update(wid: str, request: Request):
+        return reply(studio.save(studio.member(bearer(request))["id"], await body(request, Workshop), wid))
 
-    @app.delete("/api/workshops/<wid>")
-    def remove(wid):
-        studio.delete(studio.member(bearer())["id"], wid)
-        response.status = 204
+    @app.delete("/api/workshops/{wid}")
+    async def remove(wid: str, request: Request):
+        studio.delete(studio.member(bearer(request))["id"], wid)
+        return Response(status_code=204)
 
-    @app.post("/api/workshops/<wid>/bookings")
-    def reserve(wid):
-        return reply(studio.reserve(studio.member(bearer())["id"], wid), 201)
+    @app.post("/api/workshops/{wid}/bookings")
+    async def reserve(wid: str, request: Request):
+        return reply(studio.reserve(studio.member(bearer(request))["id"], wid), 201)
 
-    @app.delete("/api/workshops/<wid>/bookings/me")
-    def cancel(wid):
-        studio.cancel(studio.member(bearer())["id"], wid)
-        response.status = 204
+    @app.delete("/api/workshops/{wid}/bookings/me")
+    async def cancel(wid: str, request: Request):
+        studio.cancel(studio.member(bearer(request))["id"], wid)
+        return Response(status_code=204)
 
-    for rule in sorted({route.rule for route in app.routes if route.rule.startswith("/api/")}):
-        app.route(rule, method="OPTIONS", callback=preflight)
     return app
 
 
 if __name__ == "__main__":
-    from wsgiref.simple_server import make_server
+    import uvicorn
 
     logging.basicConfig(level=logging.INFO)
-    with make_server("127.0.0.1", 8000, create_app()) as server:
-        print("http://127.0.0.1:8000", flush=True)
-        server.serve_forever()
+    uvicorn.run(create_app(), host="127.0.0.1", port=8000)

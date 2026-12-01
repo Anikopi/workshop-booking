@@ -10,11 +10,11 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from wsgiref.simple_server import WSGIServer, WSGIRequestHandler, make_server
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+import uvicorn
 from fakeredis import FakeRedis
 from playwright.sync_api import sync_playwright
 
@@ -27,14 +27,13 @@ BASE = "http://127.0.0.1:8123"
 PASSWORD = "screenshot-password"
 
 
-class Quiet(WSGIRequestHandler):
-    def log_message(self, *args):
-        pass
-
-
 def serve(app):
-    server = make_server("127.0.0.1", 8123, app, server_class=WSGIServer, handler_class=Quiet)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=8123, log_level="warning"))
+    threading.Thread(target=server.run, daemon=True).start()
+    for _ in range(100):
+        if server.started:
+            break
+        time.sleep(0.1)
     return server
 
 
@@ -141,7 +140,7 @@ def main():
                      fill=[("input[placeholder='wid']", "missing")])
 
         browser.close()
-    server.shutdown()
+    server.should_exit = True
     db.engine.dispose()
     tmp.cleanup()
     print("done ->", OUT)

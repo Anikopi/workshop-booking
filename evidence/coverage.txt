@@ -2,9 +2,9 @@ coverage run --source=application,database,domain,jobs -m pytest -q
 
 Name             Stmts   Miss  Cover   Missing
 ----------------------------------------------
-application.py     185     11    94%   32, 47, 72-74, 122, 227-232
+application.py     182     12    93%   31-32, 37, 52, 74-76, 122-123, 228-231
 database.py         82      1    99%   30
 domain.py          162      2    99%   47, 158
 jobs.py             40     14    65%   37-50, 54
 ----------------------------------------------
-TOTAL              469     28    94%
+TOTAL              466     29    94%

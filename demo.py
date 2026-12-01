@@ -1,12 +1,11 @@
-import io
 import json
 import secrets
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from urllib.parse import urlsplit
-from wsgiref.util import setup_testing_defaults
+
+from fastapi.testclient import TestClient
 
 from application import create_app
 from database import Database
@@ -16,29 +15,22 @@ from jobs import deliver, publish_due, QUEUE
 class Client:
     def __init__(self, app):
         self.app = app
+        self.http = TestClient(app)
 
     def call(self, method, path, data=None, token=None, *, headers=None, raw=None, media="application/json"):
-        env = {}
-        setup_testing_defaults(env)
-        parts = urlsplit(path)
-        payload = raw if raw is not None else (json.dumps(data).encode() if data is not None else b"")
-        env.update({"REQUEST_METHOD": method, "PATH_INFO": parts.path, "QUERY_STRING": parts.query,
-                    "CONTENT_TYPE": media, "CONTENT_LENGTH": str(len(payload)), "wsgi.input": io.BytesIO(payload)})
+        headers = dict(headers or {})
         if token:
-            env["HTTP_AUTHORIZATION"] = "Bearer " + token
-        for key, value in (headers or {}).items():
-            env["HTTP_" + key.upper().replace("-", "_")] = value
-        result = {}
-        def start(status, fields, exc_info=None):
-            result.update(status=int(status.split()[0]), headers={k.lower(): v for k, v in fields})
-        stream = self.app(env, start)
-        try:
-            content = b"".join(stream)
-        finally:
-            if hasattr(stream, "close"):
-                stream.close()
-        value = json.loads(content) if content and "application/json" in result["headers"].get("content-type","") else content
-        return result["status"], value, result["headers"]
+            headers["Authorization"] = "Bearer " + token
+        payload = raw if raw is not None else (json.dumps(data).encode() if data is not None else None)
+        if payload is not None:
+            headers["Content-Type"] = media
+        response = self.http.request(method, path, content=payload, headers=headers)
+        result_headers = {k.lower(): v for k, v in response.headers.items()}
+        if response.content and "application/json" in result_headers.get("content-type", ""):
+            value = response.json()
+        else:
+            value = response.content
+        return response.status_code, value, result_headers
 
 
 def future_workshop(capacity=1):

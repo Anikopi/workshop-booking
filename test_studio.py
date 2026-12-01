@@ -200,7 +200,9 @@ def test_migrations_repeat_and_schema(client, db):
     with db.transaction() as c:
         assert execute(c,"SELECT COUNT(*) FROM migrations").scalar_one() == 2
     spec = json.loads((ROOT/"openapi.json").read_text(encoding="utf-8"))
-    routes = {(r.method.lower(),r.rule.replace("<wid>","{wid}")) for r in client.app.routes if r.rule.startswith("/api/") and r.method!="OPTIONS"}
+    routes = {(method.lower(), route.path) for route in client.app.routes
+              if getattr(route, "path", "").startswith("/api/")
+              for method in getattr(route, "methods", ()) if method in {"GET", "POST", "PUT", "DELETE"}}
     assert routes == {(verb,url) for url, ops in spec["paths"].items() for verb in ops if verb!="parameters"}
 
 
