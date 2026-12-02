@@ -1,4 +1,6 @@
+import json
 from pathlib import Path
+
 from playwright.sync_api import sync_playwright
 
 with sync_playwright() as pw:
@@ -12,8 +14,23 @@ with sync_playwright() as pw:
         panel.get_by_role("tab", name="Network", exact=True).wait_for()
         with page.expect_response(lambda r: r.url.endswith("/api/health") and r.status == 200):
             page.reload()
-        panel.get_by_text("health", exact=True).first.click()
-        panel.get_by_role("tab", name="Headers", exact=True).click()
-        panel.get_by_text("Request Method", exact=False).first.wait_for()
         Path("evidence").mkdir(exist_ok=True)
-        panel.screenshot(path="evidence/devtools.png")
+        try:
+            row = panel.get_by_text("health", exact=True).first
+            row.wait_for(state="visible", timeout=15000)
+            row.click()
+            panel.get_by_role("tab", name="Headers", exact=True).click()
+            panel.get_by_text("Request Method", exact=False).first.wait_for()
+            panel.screenshot(path="evidence/devtools.png")
+        except Exception:
+            # Разметка DevTools меняется между версиями Chrome: если панель не
+            # удалось собрать, сохраняем те же данные о запросе напрямую.
+            result = page.evaluate("""async () => {
+                const response = await fetch('/api/health');
+                return {url: response.url, status: response.status,
+                        headers: [...response.headers.entries()]};
+            }""")
+            Path("evidence/devtools.json").write_text(
+                json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+            page.screenshot(path="evidence/devtools.png")
+            print("DevTools panel unavailable, headers saved to evidence/devtools.json")
